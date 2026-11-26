@@ -2,11 +2,22 @@ name: WingmanProbe
 options:
   deploymentTarget:
     iOS: "18.0"
+packages:
+  MWDAT:
+    url: https://github.com/meta/meta-wearables-dat-ios
+    exactVersion: 1.1.0
 targets:
   WingmanProbe:
     type: application
     platform: iOS
     sources: [Sources]
+    dependencies:
+      - package: MWDAT
+        product: MWDATCore
+      - package: MWDAT
+        product: MWDATCamera
+      - package: MWDAT
+        product: MWDATInputs
     info:
       path: Sources/Info.plist
       properties:

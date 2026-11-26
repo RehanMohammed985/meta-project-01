@@ -7,7 +7,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Wingman Probe").font(.title2.bold())
             AudioSection(log: log)
-            // Sections are added here by later tasks.
+            GlassesSection(log: log)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
