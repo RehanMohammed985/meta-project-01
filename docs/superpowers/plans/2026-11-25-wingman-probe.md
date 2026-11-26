@@ -701,6 +701,10 @@ developer under iPhone Settings → General → VPN & Device Management.
 
 - [ ] **Step 3: Run the checklist (owner, wearing the glasses, with a friend)**
 
+> Superseded: the app's log lines changed during review. Use
+> `docs/superpowers/probe-checklist.md`, which matches the final build. The
+> table below is the original and is kept only for history.
+
 | Check | Do this | Pass means |
 |---|---|---|
 | Q1 | Tap "Start listening". Friend speaks two sentences from arm's length. | Log shows `bluetooth=true` and the transcript is mostly right |
