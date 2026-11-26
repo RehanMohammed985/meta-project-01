@@ -49,6 +49,11 @@ final class GlassesProbe: ObservableObject {
     }
 
     func startCamera() async {
+        guard session == nil else {
+            log.add("CAM: already started")
+            return
+        }
+        let session: DeviceSession
         do {
             if try await wearables.checkPermissionStatus(.camera) != .granted {
                 guard try await wearables.requestPermission(.camera) == .granted else {
@@ -56,78 +61,102 @@ final class GlassesProbe: ObservableObject {
                     return
                 }
             }
-            let session = try wearables.createSession(
+            session = try wearables.createSession(
                 deviceSelector: AutoDeviceSelector(wearables: wearables))
-            try session.start()
             self.session = session
+            try session.start()
             log.add("CAM: session start requested, state=\(session.state)")
-            guard await waitUntilStarted(session) else {
-                log.add("CAM: session never reached started, state=\(session.state)")
-                return
-            }
-            log.add("CAM: session started")
+        } catch {
+            log.add("CAM: error \(error)")
+            return
+        }
+        guard await waitUntilStarted(session) else {
+            log.add("CAM: session never reached started, state=\(session.state)")
+            return
+        }
+        log.add("CAM: session started")
 
-            let config = StreamConfiguration(
-                videoCodec: VideoCodec.hvc1,
-                resolution: StreamingResolution.low,
-                frameRate: 24)
-            guard let camera = try session.addCamera(config: config) else {
-                log.add("CAM: addCamera returned nil")
-                return
-            }
-            self.camera = camera
-            tokens.append(camera.stream.videoFramePublisher.listen { [weak self] videoFrame in
-                let image = videoFrame.makeUIImage()
-                Task { @MainActor in
-                    guard let self, let image else { return }
-                    self.frame = image
-                    self.frameCount += 1
-                    if self.frameCount == 1 {
-                        self.log.add("CAM: first frame \(Int(image.size.width))x\(Int(image.size.height))")
-                    }
-                }
-            })
-            camera.stream.start()
-            log.add("CAM: stream start requested")
-
-            guard let inputs = try session.addInputs(configuration: InputsConfiguration()) else {
-                log.add("TAP(sdk): addInputs returned nil")
-                return
-            }
-            Task { [weak self] in
-                for await event in inputs.events {
-                    self?.log.add("TAP(sdk): \(event)")
-                }
-                self?.log.add("TAP(sdk): event stream ended")
-            }
-            log.add("TAP(sdk): listening")
+        do {
+            try setUpCamera(session)
         } catch {
             log.add("CAM: error \(error)")
         }
+        do {
+            try setUpInputs(session)
+        } catch {
+            log.add("TAP(sdk): error \(error)")
+        }
+    }
+
+    private func setUpCamera(_ session: DeviceSession) throws {
+        let config = StreamConfiguration(
+            videoCodec: VideoCodec.hvc1,
+            resolution: StreamingResolution.low,
+            frameRate: 24)
+        guard let camera = try session.addCamera(config: config) else {
+            log.add("CAM: addCamera returned nil")
+            return
+        }
+        self.camera = camera
+        let log = self.log
+        // Subscribe to everything before starting the stream.
+        tokens.append(camera.stream.statePublisher.listen { state in
+            Task { @MainActor in log.add("CAM: stream state=\(state)") }
+        })
+        tokens.append(camera.stream.errorPublisher.listen { error in
+            Task { @MainActor in log.add("CAM: stream error=\(error)") }
+        })
+        tokens.append(camera.stream.videoFramePublisher.listen { [weak self] videoFrame in
+            let image = videoFrame.makeUIImage()
+            Task { @MainActor in
+                guard let self, let image else { return }
+                self.frame = image
+                self.frameCount += 1
+                if self.frameCount == 1 {
+                    self.log.add("CAM: first frame \(Int(image.size.width))x\(Int(image.size.height))")
+                }
+            }
+        })
+        camera.stream.start()
+        log.add("CAM: stream start requested")
+    }
+
+    private func setUpInputs(_ session: DeviceSession) throws {
+        guard let inputs = try session.addInputs(configuration: InputsConfiguration()) else {
+            log.add("TAP(sdk): addInputs returned nil")
+            return
+        }
+        let log = self.log
+        tokens.append(inputs.statePublisher.listen { state in
+            Task { @MainActor in log.add("TAP(sdk): state=\(state)") }
+        })
+        tokens.append(inputs.errorPublisher.listen { error in
+            Task { @MainActor in log.add("TAP(sdk): error=\(error)") }
+        })
+        Task { [weak self] in
+            for await event in inputs.events {
+                self?.log.add("TAP(sdk): \(event)")
+            }
+            self?.log.add("TAP(sdk): event stream ended")
+        }
+        log.add("TAP(sdk): listening")
     }
 
     /// addCamera/addInputs throw `sessionIdle` until the session is `.started`.
-    /// Waits up to 20 s for that state, logging each transition.
+    /// Polls `session.state` (so a transition can never be missed between a
+    /// check and a subscription) for up to 20 s, logging each change.
     private func waitUntilStarted(_ session: DeviceSession) async -> Bool {
-        if session.state == .started { return true }
-        let stream = session.stateStream()
-        let log = self.log
-        return await withTaskGroup(of: Bool.self) { group in
-            group.addTask {
-                for await state in stream {
-                    await log.add("CAM: session state=\(state)")
-                    if state == .started { return true }
-                    if state == .stopped { return false }
-                }
-                return false
+        var last: DeviceSessionState?
+        for _ in 0..<100 {
+            let state = session.state
+            if state != last {
+                log.add("CAM: session state=\(state)")
+                last = state
             }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: 20_000_000_000)
-                return false
-            }
-            let result = await group.next() ?? false
-            group.cancelAll()
-            return result
+            if state == .started { return true }
+            if state == .stopped { return false }
+            try? await Task.sleep(nanoseconds: 200_000_000)
         }
+        return session.state == .started
     }
 }
