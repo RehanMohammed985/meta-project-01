@@ -24,6 +24,6 @@ final class RemoteTapProbe {
             MPMediaItemPropertyTitle: "Wingman Probe",
             MPNowPlayingInfoPropertyPlaybackRate: 1.0,
         ]
-        log.add("TAP(media): handlers registered")
+        log.add("MEDIA: handlers registered")
     }
 }

@@ -40,6 +40,13 @@ final class AudioProbe: ObservableObject {
     private var isStarting = false
     private var generation = 0
     private var consecutiveFailures = 0
+    private var wantsListening = false
+    private var isRecovering = false
+
+    private enum EngineError: LocalizedError {
+        case invalidFormat
+        var errorDescription: String? { "input format invalid (no audio route)" }
+    }
 
     init(log: ProbeLog) {
         self.log = log
@@ -49,7 +56,88 @@ final class AudioProbe: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.log.add("MIC: engine configuration changed, running=\(self.engine.isRunning)")
+                self.recoverEngine()
             }
+        }
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            Task { @MainActor in
+                guard let self, let raw, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+                switch type {
+                case .began:
+                    self.log.add("MIC: interruption began")
+                case .ended:
+                    self.log.add("MIC: interruption ended")
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                    self.recoverEngine()
+                @unknown default:
+                    break
+                }
+            }
+        }
+    }
+
+    /// Installs the mic tap, wires the silence player, starts the engine and
+    /// loops silence. Shared by start() and the recovery path. Returns the
+    /// input sample rate and whether the silent loop is playing.
+    private func startEngine() throws -> (inputRate: Double, silentPlayback: Bool) {
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw EngineError.invalidFormat }
+        let box = self.box
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            box.append(buffer)
+        }
+
+        if silence.engine == nil { engine.attach(silence) }
+        let outputFormat = engine.mainMixerNode.outputFormat(forBus: 0)
+        engine.connect(silence, to: engine.mainMixerNode, format: outputFormat)
+        engine.prepare()
+        try engine.start()
+
+        silence.stop()
+        guard let buffer = AVAudioPCMBuffer(
+            pcmFormat: outputFormat,
+            frameCapacity: AVAudioFrameCount(outputFormat.sampleRate)),
+            let channels = buffer.floatChannelData else {
+            return (format.sampleRate, false)
+        }
+        buffer.frameLength = buffer.frameCapacity
+        for channel in 0..<Int(outputFormat.channelCount) {
+            memset(channels[channel], 0, Int(buffer.frameLength) * MemoryLayout<Float>.size)
+        }
+        silence.scheduleBuffer(buffer, at: nil, options: .loops, completionHandler: nil)
+        silence.play()
+        return (format.sampleRate, true)
+    }
+
+    private func logSilence(_ running: Bool) {
+        log.add(running ? "MEDIA: silent playback running" : "MEDIA: could not start silent playback")
+    }
+
+    /// Rebuilds the engine after a route/configuration change or interruption.
+    private func recoverEngine() {
+        guard wantsListening, !isStarting, !isRecovering else { return }
+        isRecovering = true
+        defer { isRecovering = false }
+        engine.stop()
+        do {
+            let result = try startEngine()
+            log.add("MIC: engine restarted at \(Int(result.inputRate)) Hz")
+            logSilence(result.silentPlayback)
+            // Fold in what was heard so far; the old recognition request lost its audio.
+            task?.cancel()
+            box.set(nil)
+            if !currentText.isEmpty { finishedText += currentText + " " }
+            currentText = ""
+            beginRecognition()
+            logRoute("after restart")
+        } catch {
+            engine.inputNode.removeTap(onBus: 0)
+            log.add("MIC: engine restart failed \(error.localizedDescription)")
         }
     }
 
@@ -83,38 +171,16 @@ final class AudioProbe: ObservableObject {
             }
             logRoute("at start")
 
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else {
+            let result: (inputRate: Double, silentPlayback: Bool)
+            do {
+                result = try startEngine()
+            } catch EngineError.invalidFormat {
                 log.add("MIC: input format invalid (no audio route)")
                 return
             }
-            let box = self.box
-            input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-                box.append(buffer)
-            }
-
-            if silence.engine == nil { engine.attach(silence) }
-            let outputFormat = engine.mainMixerNode.outputFormat(forBus: 0)
-            engine.connect(silence, to: engine.mainMixerNode, format: outputFormat)
-            engine.prepare()
-            try engine.start()
-            log.add("MIC: listening at \(Int(format.sampleRate)) Hz")
-
-            if let buffer = AVAudioPCMBuffer(
-                pcmFormat: outputFormat,
-                frameCapacity: AVAudioFrameCount(outputFormat.sampleRate)),
-                let channels = buffer.floatChannelData {
-                buffer.frameLength = buffer.frameCapacity
-                for channel in 0..<Int(outputFormat.channelCount) {
-                    memset(channels[channel], 0, Int(buffer.frameLength) * MemoryLayout<Float>.size)
-                }
-                silence.scheduleBuffer(buffer, at: nil, options: .loops, completionHandler: nil)
-                silence.play()
-                log.add("TAP(media): silent playback running")
-            } else {
-                log.add("TAP(media): could not start silent playback")
-            }
+            wantsListening = true
+            log.add("MIC: listening at \(Int(result.inputRate)) Hz")
+            logSilence(result.silentPlayback)
 
             beginRecognition()
             Task {
@@ -135,6 +201,7 @@ final class AudioProbe: ObservableObject {
 
     private func beginRecognition() {
         guard engine.isRunning, let recognizer else { return }
+        task?.cancel()
         generation += 1
         let expected = generation
         let request = SFSpeechAudioBufferRecognitionRequest()

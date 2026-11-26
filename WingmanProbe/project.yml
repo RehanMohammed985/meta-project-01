@@ -23,7 +23,8 @@ targets:
       properties:
         CFBundleDisplayName: Wingman Probe
         UILaunchScreen: {}
-        UIBackgroundModes: [audio, bluetooth-central, bluetooth-peripheral, processing]
+        UIBackgroundModes: [audio, bluetooth-central, bluetooth-peripheral, external-accessory, processing]
+        UISupportedExternalAccessoryProtocols: [com.meta.ar.wearable]
         NSMicrophoneUsageDescription: Listens through your glasses' microphone to test transcription.
         NSSpeechRecognitionUsageDescription: Turns what the glasses hear into text on this phone.
         NSBluetoothAlwaysUsageDescription: Needed to connect to Meta AI Glasses

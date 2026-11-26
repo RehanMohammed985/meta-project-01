@@ -16,6 +16,7 @@ final class GlassesProbe: ObservableObject {
     private var camera: Camera?
     private var tokens: [Any] = []
     private var frameCount = 0
+    private var isStarting = false
 
     init(log: ProbeLog) {
         self.log = log
@@ -49,6 +50,9 @@ final class GlassesProbe: ObservableObject {
     }
 
     func startCamera() async {
+        guard !isStarting else { return }
+        isStarting = true
+        defer { isStarting = false }
         guard session == nil else {
             log.add("CAM: already started")
             return
@@ -64,14 +68,21 @@ final class GlassesProbe: ObservableObject {
             session = try wearables.createSession(
                 deviceSelector: AutoDeviceSelector(wearables: wearables))
             self.session = session
+            let log = self.log
+            // Subscribe before starting so no error is missed.
+            tokens.append(session.errorPublisher.listen { error in
+                Task { @MainActor in log.add("CAM: session error=\(error)") }
+            })
             try session.start()
             log.add("CAM: session start requested, state=\(session.state)")
         } catch {
             log.add("CAM: error \(error)")
+            resetSession()
             return
         }
         guard await waitUntilStarted(session) else {
             log.add("CAM: session never reached started, state=\(session.state)")
+            resetSession()
             return
         }
         log.add("CAM: session started")
@@ -84,8 +95,17 @@ final class GlassesProbe: ObservableObject {
         do {
             try setUpInputs(session)
         } catch {
-            log.add("TAP(sdk): error \(error)")
+            log.add("SDKIN: error \(error)")
         }
+    }
+
+    /// Lets "Start camera" be retried after a failed session start.
+    private func resetSession() {
+        session?.stop()
+        session = nil
+        camera = nil
+        tokens.removeAll()
+        log.add("CAM: session reset, you can retry")
     }
 
     private func setUpCamera(_ session: DeviceSession) throws {
@@ -123,23 +143,24 @@ final class GlassesProbe: ObservableObject {
 
     private func setUpInputs(_ session: DeviceSession) throws {
         guard let inputs = try session.addInputs(configuration: InputsConfiguration()) else {
-            log.add("TAP(sdk): addInputs returned nil")
+            log.add("SDKIN: addInputs returned nil")
             return
         }
         let log = self.log
         tokens.append(inputs.statePublisher.listen { state in
-            Task { @MainActor in log.add("TAP(sdk): state=\(state)") }
+            Task { @MainActor in log.add("SDKIN: state=\(state)") }
         })
         tokens.append(inputs.errorPublisher.listen { error in
-            Task { @MainActor in log.add("TAP(sdk): error=\(error)") }
+            Task { @MainActor in log.add("SDKIN: error=\(error)") }
         })
+        log.add("SDKIN: state=\(inputs.state)")
         Task { [weak self] in
             for await event in inputs.events {
                 self?.log.add("TAP(sdk): \(event)")
             }
-            self?.log.add("TAP(sdk): event stream ended")
+            self?.log.add("SDKIN: event stream ended")
         }
-        log.add("TAP(sdk): listening")
+        log.add("SDKIN: listening")
     }
 
     /// addCamera/addInputs throw `sessionIdle` until the session is `.started`.

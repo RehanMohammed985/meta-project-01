@@ -23,7 +23,7 @@ struct WingmanProbeApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(log: log)
+            ContentView(log: log, configureError: Self.configureError)
                 .onAppear {
                     log.add("APP: launched")
                     if let error = Self.configureError {

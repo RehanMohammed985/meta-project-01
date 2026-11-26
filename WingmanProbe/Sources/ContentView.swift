@@ -2,12 +2,18 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var log: ProbeLog
+    /// nil when `Wearables.configure()` succeeded.
+    let configureError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Wingman Probe").font(.title2.bold())
             AudioSection(log: log)
-            GlassesSection(log: log)
+            if let configureError {
+                Text("SDK: configure failed: \(configureError)").font(.subheadline)
+            } else {
+                GlassesSection(log: log)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
