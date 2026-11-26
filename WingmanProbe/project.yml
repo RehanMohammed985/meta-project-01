@@ -1,0 +1,38 @@
+name: WingmanProbe
+options:
+  deploymentTarget:
+    iOS: "18.0"
+targets:
+  WingmanProbe:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Wingman Probe
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio, bluetooth-central, bluetooth-peripheral, processing]
+        NSMicrophoneUsageDescription: Listens through your glasses' microphone to test transcription.
+        NSSpeechRecognitionUsageDescription: Turns what the glasses hear into text on this phone.
+        NSBluetoothAlwaysUsageDescription: Needed to connect to Meta AI Glasses
+        NSBluetoothPeripheralUsageDescription: Needed to connect to Meta AI Glasses
+        NSLocalNetworkUsageDescription: This lets your phone find and connect to your glasses over Wi-Fi.
+        NSBonjourServices: [_bonjour._tcp]
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: com.wingman.probe
+            CFBundleURLSchemes: [wingmanprobe]
+        MWDAT:
+          AppLinkURLScheme: wingmanprobe://
+          MetaAppID: ""
+          ClientToken: ""
+          TeamID: $(DEVELOPMENT_TEAM)
+          Analytics:
+            OptOut: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wingman.probe
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
