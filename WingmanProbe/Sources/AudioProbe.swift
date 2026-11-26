@@ -43,6 +43,14 @@ final class AudioProbe: ObservableObject {
 
     init(log: ProbeLog) {
         self.log = log
+        NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.log.add("MIC: engine configuration changed, running=\(self.engine.isRunning)")
+            }
+        }
     }
 
     func start() async {
@@ -146,6 +154,7 @@ final class AudioProbe: ObservableObject {
     private func handle(generation expected: Int, text: String?, isFinal: Bool, errorMessage: String?) {
         guard expected == generation else { return }
         if let text {
+            if !text.isEmpty { consecutiveFailures = 0 }
             currentText = text
             transcript = finishedText + currentText
         }
@@ -158,17 +167,15 @@ final class AudioProbe: ObservableObject {
         currentText = ""
         if let errorMessage {
             consecutiveFailures += 1
-            log.add("MIC: recognition ended: \(errorMessage)")
+            // Quiet periods end tasks with an error; log only the first few in a row.
+            if consecutiveFailures <= 3 { log.add("MIC: recognition ended: \(errorMessage)") }
         } else {
             consecutiveFailures = 0
         }
-        guard consecutiveFailures < 5 else {
-            log.add("MIC: recognition stopped after 5 failures in a row")
-            return
-        }
-        log.add("MIC: restarting recognition")
+        // Never give up: back off from 0.5 s up to 5 s while errors repeat.
+        let delay = min(0.5 * Double(max(consecutiveFailures, 1)), 5.0)
         Task {
-            try? await Task.sleep(for: .milliseconds(500))
+            try? await Task.sleep(for: .seconds(delay))
             beginRecognition()
         }
     }
