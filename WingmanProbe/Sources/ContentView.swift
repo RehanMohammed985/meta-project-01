@@ -6,6 +6,7 @@ struct ContentView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Wingman Probe").font(.title2.bold())
+            AudioSection(log: log)
             // Sections are added here by later tasks.
             ScrollViewReader { proxy in
                 ScrollView {
